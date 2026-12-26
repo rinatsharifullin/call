@@ -73,17 +73,30 @@ async function onMessage(e) {
   if (m.type === 'answer' && pc) { await pc.setRemoteDescription(m.sdp); await flush(); }
   if (m.type === 'ice') { waiting.push(m.ice); if (pc?.remoteDescription) await flush(); }
   if (m.type === 'hangup' && (pc || offer)) reset('Call ended');
-  if (m.type === 'full') say('This code already has two people.');
+  if (m.type === 'full') { ws.onclose = () => setTimeout(open, 10000); ws.close(); show(); say('Two people are already connected. Trying again…'); }
 }
 
-$('join').onclick = () => {
-  const code = $('code').value.trim();
-  if (code.length < 12) return say('Use at least 12 characters.');
-  audio = new AudioContext();
+let familyCode;
+function open() {
   ws = new WebSocket(location.origin.replace('http', 'ws'));
-  ws.onopen = () => { send({ type: 'join', code }); $('setup').hidden = true; say('Ready. Keep this page open.'); show('call'); };
+  ws.onopen = () => { send({ type: 'join', code: familyCode }); say('Ready. Keep this page open.'); show('call'); };
   ws.onmessage = onMessage;
-  ws.onclose = () => { reset('Connection lost. Reload the page.'); show(); };
+  ws.onclose = () => {
+    if (pc || offer) reset('Call ended');
+    say('Reconnecting…'); show();
+    setTimeout(open, 3000);
+  };
+}
+
+try { $('code').value = localStorage.getItem('familyCode') || ''; } catch {}
+
+$('join').onclick = () => {
+  familyCode = $('code').value.trim();
+  if (familyCode.length < 12) return say('Use at least 12 characters.');
+  try { localStorage.setItem('familyCode', familyCode); } catch {}
+  audio = new AudioContext();
+  $('setup').hidden = true; say('Connecting…');
+  open();
 };
 
 $('call').onclick = async () => {

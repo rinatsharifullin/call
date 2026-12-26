@@ -14,6 +14,8 @@ const send = (ws, msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.strin
 
 wss.on('connection', ws => {
   let code;
+  ws.alive = true;
+  ws.on('pong', () => ws.alive = true);
   ws.on('message', data => {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
@@ -36,5 +38,12 @@ wss.on('connection', ws => {
     if (!room.size) rooms.delete(code);
   });
 });
+
+// Drop phones that vanished without saying goodbye, so they free their place.
+setInterval(() => wss.clients.forEach(ws => {
+  if (!ws.alive) return ws.terminate();
+  ws.alive = false;
+  ws.ping();
+}), 30000);
 
 server.listen(process.env.PORT || 3000, () => console.log('Open http://localhost:' + (process.env.PORT || 3000)));
