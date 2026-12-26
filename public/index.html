@@ -3,6 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Family call</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
   body{margin:0;font:20px/1.4 system-ui,sans-serif;background:#12324a;color:#fff;text-align:center}
   main{max-width:36rem;margin:auto;padding:1rem}
@@ -166,9 +169,11 @@ function open() {
 let note = '';
 async function subscribe() {
   try {
+    // Must be the first thing after the tap, or iPhones refuse it.
+    const allowed = window.Notification ? await Notification.requestPermission() : 'unsupported';
     const key = await (await fetch('/key')).text();
     if (!key) return note = 'Notifications off: keys missing on the server.';
-    if (await Notification.requestPermission() !== 'granted') return note = 'Notifications off: not allowed on this phone.';
+    if (allowed !== 'granted') return note = 'Notifications off: not allowed on this phone.';
     await navigator.serviceWorker.register('/sw.js');
     const reg = await navigator.serviceWorker.ready;
     sub = await reg.pushManager.getSubscription() ||

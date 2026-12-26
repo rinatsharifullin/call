@@ -7,9 +7,14 @@ if (push) webpush.setVapidDetails(process.env.RENDER_EXTERNAL_URL || 'https://ex
 
 const server = http.createServer((req, res) => {
   if (req.url === '/key') return res.end(push ? VAPID_PUBLIC : '');
-  const [file, type] = req.url === '/sw.js' ? ['sw.js', 'text/javascript'] : ['index.html', 'text/html; charset=utf-8'];
-  res.writeHead(200, { 'Content-Type': type });
-  fs.createReadStream(path.join(__dirname, 'public', file)).pipe(res);
+  const types = { 'index.html': 'text/html; charset=utf-8', 'sw.js': 'text/javascript', 'manifest.webmanifest': 'application/manifest+json', 'icon-192.png': 'image/png', 'icon-512.png': 'image/png' };
+  const asked = req.url.split('?')[0].slice(1);
+  const file = Object.hasOwn(types, asked) ? asked : 'index.html';
+  fs.readFile(path.join(__dirname, 'public', file), (err, body) => {
+    if (err) { res.writeHead(404); return res.end('Missing file: ' + file); }
+    res.writeHead(200, { 'Content-Type': types[file] });
+    res.end(body);
+  });
 });
 
 // Each family: { name: pushSubscription }. Kept in Upstash if set up, otherwise only in memory.
