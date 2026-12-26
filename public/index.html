@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family call</title>
+<style>
+  body{margin:0;font:20px/1.4 system-ui,sans-serif;background:#12324a;color:#fff;text-align:center}
+  main{max-width:36rem;margin:auto;padding:1rem}
+  video{width:100%;background:#0a1f30;border-radius:12px}
+  #me{width:35%}
+  input,button{font:inherit;width:100%;box-sizing:border-box;padding:1rem;margin:.4rem 0;border:0;border-radius:12px}
+  button{font-weight:700;background:#ffd166;color:#12324a}
+  #end{background:#c0392b;color:#fff}
+  [hidden]{display:none}
+</style>
+<main>
+  <h1>Family call</h1>
+  <p id="status">Type your family code, the same on both phones.</p>
+  <div id="setup">
+    <input id="code" placeholder="Family code (12+ characters)" aria-label="Family code">
+    <button id="join">Get ready</button>
+  </div>
+  <video id="them" autoplay playsinline></video>
+  <video id="me" autoplay playsinline muted></video>
+  <button id="call" hidden>Call</button>
+  <button id="answer" hidden>Answer</button>
+  <button id="end" hidden>End call</button>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let ws, pc, stream, offer, ringer, audio, waiting = [];
+const send = m => ws.send(JSON.stringify(m));
+const say = t => $('status').textContent = t;
+const show = (...ids) => ['call','answer','end'].forEach(i => $(i).hidden = !ids.includes(i));
+
+function ring() {
+  const beep = () => {
+    const o = audio.createOscillator();
+    o.connect(audio.destination); o.start(); o.stop(audio.currentTime + .8);
+    navigator.vibrate?.(800);
+  };
+  beep(); ringer = setInterval(beep, 2000);
+}
+
+function reset(text) {
+  clearInterval(ringer);
+  pc?.close(); pc = offer = null; waiting = [];
+  stream?.getTracks().forEach(t => t.stop());
+  $('me').srcObject = $('them').srcObject = null;
+  say(text); show('call');
+}
+
+async function connect() {
+  stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+  $('me').srcObject = stream;
+  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.onicecandidate = e => e.candidate && send({ type: 'ice', ice: e.candidate });
+  pc.ontrack = e => $('them').srcObject = e.streams[0];
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') say('Connected');
+    if (pc.connectionState === 'failed') say('Could not connect. Try another network.');
+  };
+}
+
+async function flush() {
+  for (const c of waiting.splice(0)) await pc.addIceCandidate(c);
+}
+
+async function onMessage(e) {
+  const m = JSON.parse(e.data);
+  if (m.type === 'offer') { offer = m.sdp; say('Incoming call'); show('answer', 'end'); clearInterval(ringer); ring(); }
+  if (m.type === 'answer' && pc) { await pc.setRemoteDescription(m.sdp); await flush(); }
+  if (m.type === 'ice') { waiting.push(m.ice); if (pc?.remoteDescription) await flush(); }
+  if (m.type === 'hangup' && (pc || offer)) reset('Call ended');
+  if (m.type === 'full') say('This code already has two people.');
+}
+
+$('join').onclick = () => {
+  const code = $('code').value.trim();
+  if (code.length < 12) return say('Use at least 12 characters.');
+  audio = new AudioContext();
+  ws = new WebSocket(location.origin.replace('http', 'ws'));
+  ws.onopen = () => { send({ type: 'join', code }); $('setup').hidden = true; say('Ready. Keep this page open.'); show('call'); };
+  ws.onmessage = onMessage;
+  ws.onclose = () => { reset('Connection lost. Reload the page.'); show(); };
+};
+
+$('call').onclick = async () => {
+  try {
+    show('end'); say('Calling…');
+    await connect();
+    await pc.setLocalDescription(await pc.createOffer());
+    send({ type: 'offer', sdp: pc.localDescription });
+  } catch { reset('Allow the camera and microphone, then try again.'); }
+};
+
+$('answer').onclick = async () => {
+  try {
+    clearInterval(ringer); show('end');
+    await connect();
+    await pc.setRemoteDescription(offer);
+    await pc.setLocalDescription(await pc.createAnswer());
+    send({ type: 'answer', sdp: pc.localDescription });
+    await flush();
+  } catch { send({ type: 'hangup' }); reset('Allow the camera and microphone, then try again.'); }
+};
+
+$('end').onclick = () => { send({ type: 'hangup' }); reset('Call ended'); };
+</script>
+</html>
