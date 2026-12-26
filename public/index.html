@@ -8,6 +8,7 @@
   main{max-width:36rem;margin:auto;padding:1rem}
   video{width:100%;background:#0a1f30;border-radius:12px}
   #me{width:35%}
+  #them{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.5rem}
   input,button{font:inherit;width:100%;box-sizing:border-box;padding:1rem;margin:.4rem 0;border:0;border-radius:12px}
   button{font-weight:700;background:#ffd166;color:#12324a}
   #end{background:#c0392b;color:#fff}
@@ -21,15 +22,16 @@
     <input id="code" placeholder="Family code (12+ characters)" aria-label="Family code">
     <button id="join">Get ready</button>
   </div>
-  <video id="them" autoplay playsinline></video>
+  <div id="them"></div>
   <video id="me" autoplay playsinline muted></video>
   <div id="people"></div>
-  <button id="answer" hidden>Answer</button>
-  <button id="end" hidden>End call</button>
+  <button id="answer" hidden>Join call</button>
+  <button id="end" hidden>Leave call</button>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let ws, pc, stream, peer, ringer, giveUp, audio, familyCode, myName, sub, waiting = [];
+let ws, stream, caller, inCall, ringer, giveUp, audio, familyCode, myName, sub, queue = Promise.resolve();
+const peers = new Map(), invited = new Set();
 const send = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
 const say = t => $('status').textContent = t;
 const show = (...ids) => {
@@ -50,82 +52,102 @@ function ring() {
 }
 const quiet = () => { clearInterval(ringer); clearTimeout(giveUp); };
 
+function drop(name) {
+  const p = peers.get(name);
+  if (!p) return;
+  p.pc.close(); p.video.remove(); peers.delete(name);
+}
 function reset(text) {
   quiet();
-  pc?.close(); pc = peer = null; waiting = [];
+  [...peers.keys()].forEach(drop); invited.clear();
   stream?.getTracks().forEach(t => t.stop());
-  $('me').srcObject = $('them').srcObject = null;
+  stream = $('me').srcObject = caller = null; inCall = false;
   say(text); show();
 }
-function hangup(text) { if (peer) send({ type: 'hangup', to: peer }); reset(text); }
+function hangup(text) { send({ type: 'leave' }); reset(text); }
+const endIfAlone = () => inCall && !peers.size && !invited.size && hangup('Call ended');
 
-async function connect() {
-  stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-  $('me').srcObject = stream;
-  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-  stream.getTracks().forEach(t => pc.addTrack(t, stream));
-  pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: peer, ice: e.candidate });
-  pc.ontrack = e => $('them').srcObject = e.streams[0];
-  pc.onconnectionstatechange = () => {
-    if (pc?.connectionState === 'connected') say('Connected to ' + peer);
-    if (pc?.connectionState === 'failed') hangup('Could not connect. Try another network.');
-  };
+async function enter() {
+  inCall = true; show('end');
+  const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: 320, frameRate: 15 } });
+  if (!inCall) return s.getTracks().forEach(t => t.stop());
+  stream = $('me').srcObject = s;
+  send({ type: 'enter' });
 }
-async function flush() {
-  for (const c of waiting.splice(0)) await pc.addIceCandidate(c);
+
+function peerFor(name) {
+  drop(name);
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const video = document.createElement('video');
+  video.autoplay = video.playsInline = true; video.title = name;
+  $('them').append(video);
+  peers.set(name, { pc, video });
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: name, ice: e.candidate });
+  pc.ontrack = e => video.srcObject = e.streams[0];
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say('Connected'); }
+    if (pc.connectionState === 'failed') { drop(name); say('Could not connect to ' + name); endIfAlone(); }
+  };
+  return pc;
 }
 
 function members(names) {
-  $('people').replaceChildren(...names.filter(n => n !== myName).map(n => {
+  const others = names.filter(n => n !== myName);
+  $('people').replaceChildren(...(others.length > 1 ? ['*', ...others] : others).map(n => {
     const b = document.createElement('button');
-    b.textContent = 'Call ' + n;
-    b.onclick = () => {
-      peer = n; say('Calling ' + n + '…'); show('end');
-      send({ type: 'ring', to: n });
-      giveUp = setTimeout(() => hangup('No answer from ' + n), 45000);
+    const who = n === '*' ? 'everyone' : n;
+    b.textContent = 'Call ' + who;
+    b.onclick = async () => {
+      (n === '*' ? others : [n]).forEach(x => invited.add(x));
+      say('Calling ' + who + '…');
+      try {
+        await enter();
+        send({ type: 'ring', to: n });
+        giveUp = setTimeout(() => { invited.clear(); endIfAlone(); }, 45000);
+      } catch { hangup('Allow the camera and microphone, then try again.'); }
     };
     return b;
   }));
 }
 
-async function onMessage(e) {
-  const m = JSON.parse(e.data);
+async function handle(m) {
   if (m.type === 'members') return members(m.names);
   if (m.type === 'full') return say('This family code already has 8 names.');
   if (m.type === 'ring') {
-    if (peer) return m.from !== peer && send({ type: 'hangup', to: m.from });
-    peer = m.from; say(peer + ' is calling'); show('answer', 'end'); ring();
+    if (inCall || caller) return;
+    caller = m.from; say(caller + ' is calling'); show('answer', 'end'); ring();
     giveUp = setTimeout(() => reset('Missed call from ' + m.from), 45000);
-    return;
   }
-  if (!peer || m.from !== peer) return;
-  if (m.type === 'hangup' || m.type === 'gone') {
-    if (m.type === 'gone' && !pc) return;
-    return reset('Call ended');
+  if (m.type === 'left') {
+    if (caller === m.from && m.empty) return reset('Missed call from ' + m.from);
+    if (!inCall) return;
+    drop(m.from); invited.delete(m.from); endIfAlone();
   }
-  try {
-    if (m.type === 'accept') {
-      quiet(); await connect();
-      await pc.setLocalDescription(await pc.createOffer());
-      send({ type: 'offer', to: peer, sdp: pc.localDescription });
-    }
-    if (m.type === 'offer') {
-      await pc.setRemoteDescription(m.sdp);
-      await pc.setLocalDescription(await pc.createAnswer());
-      send({ type: 'answer', to: peer, sdp: pc.localDescription });
-      await flush();
-    }
-    if (m.type === 'answer') { await pc.setRemoteDescription(m.sdp); await flush(); }
-    if (m.type === 'ice') { waiting.push(m.ice); if (pc?.remoteDescription) await flush(); }
-  } catch { hangup('The call failed. Check camera and microphone permissions.'); }
+  if (!inCall || !stream) return;
+  if (m.type === 'peers') for (const name of m.names) {
+    const pc = peerFor(name);
+    await pc.setLocalDescription(await pc.createOffer());
+    send({ type: 'offer', to: name, sdp: pc.localDescription });
+  }
+  if (m.type === 'offer') {
+    const pc = peerFor(m.from);
+    await pc.setRemoteDescription(m.sdp);
+    await pc.setLocalDescription(await pc.createAnswer());
+    send({ type: 'answer', to: m.from, sdp: pc.localDescription });
+  }
+  const pc = peers.get(m.from)?.pc;
+  if (m.type === 'answer') await pc?.setRemoteDescription(m.sdp);
+  if (m.type === 'ice') await pc?.addIceCandidate(m.ice);
+}
+// One message at a time, so a connection detail never overtakes its offer.
+function onMessage(e) {
+  queue = queue.then(() => handle(JSON.parse(e.data))).catch(err => { console.error(err); say('Something went wrong. Leave and try again.'); });
 }
 
 $('answer').onclick = async () => {
-  try {
-    quiet(); show('end'); say('Connecting…');
-    await connect();
-    send({ type: 'accept', to: peer });
-  } catch { hangup('Allow the camera and microphone, then try again.'); }
+  quiet(); caller = null; say('Connecting…');
+  try { await enter(); } catch { hangup('Allow the camera and microphone, then try again.'); }
 };
 $('end').onclick = () => hangup('Call ended');
 
@@ -135,7 +157,7 @@ function open() {
   ws.onmessage = onMessage;
   ws.onclose = e => {
     if (e.code === 4000) { reset('This name is now open on another device.'); $('people').hidden = true; return; }
-    if (peer) reset('Call ended');
+    if (inCall || caller) reset('Call ended');
     say('Reconnecting…'); $('people').hidden = true;
     setTimeout(open, 3000);
   };

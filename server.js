@@ -13,7 +13,7 @@ const server = http.createServer((req, res) => {
 });
 
 // Each family: { name: pushSubscription }. Kept in Upstash if set up, otherwise only in memory.
-const families = new Map(), online = new Map(), ringing = new Map();
+const families = new Map(), online = new Map(), ringing = new Map(), calls = new Map();
 const redis = cmd => fetch(DB, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN }, body: JSON.stringify(cmd) }).then(r => r.json());
 function load(id) {
   if (!families.has(id)) families.set(id, (async () => {
@@ -46,28 +46,45 @@ wss.on('connection', ws => {
       online.get(id).set(name, ws);
       online.get(id).forEach(p => send(p, { type: 'members', names: Object.keys(family) }));
       const r = ringing.get(id + name);
-      if (r && Date.now() - r.at < 45000) send(ws, { type: 'ring', from: r.from });
+      if (r && Date.now() - r.at < 45000 && calls.get(id)?.size) send(ws, { type: 'ring', from: r.from });
       return;
     }
-    if (!name || typeof m.to !== 'string') return;
+    if (!name) return;
+    if (!calls.has(id)) calls.set(id, new Set());
+    const call = calls.get(id);
 
-    if (m.type === 'ring') {
-      ringing.set(id + m.to, { from: name, at: Date.now() });
-      const sub = (await load(id))[m.to];
-      if (push && sub) webpush.sendNotification(sub, JSON.stringify({ from: name }), { TTL: 45, urgency: 'high' }).catch(e => console.error('Push failed', e.statusCode));
-    } else if (['accept', 'hangup'].includes(m.type)) {
+    if (m.type === 'enter') {
+      send(ws, { type: 'peers', names: [...call].filter(n => n !== name) });
+      call.add(name);
       ringing.delete(id + name);
-      ringing.delete(id + m.to);
+    } else if (m.type === 'leave') {
+      leave(id, name);
+    } else if (m.type === 'ring') {
+      const family = await load(id);
+      for (const to of m.to === '*' ? Object.keys(family) : [m.to]) {
+        if (to === name || !(to in family) || call.has(to)) continue;
+        ringing.set(id + to, { from: name, at: Date.now() });
+        send(online.get(id)?.get(to), { type: 'ring', from: name });
+        if (push && family[to]) webpush.sendNotification(family[to], JSON.stringify({ from: name }), { TTL: 45, urgency: 'high' }).catch(e => console.error('Push failed', e.statusCode));
+      }
+    } else if (['offer', 'answer', 'ice'].includes(m.type)) {
+      send(online.get(id)?.get(m.to), { ...m, from: name });
     }
-    send(online.get(id)?.get(m.to), { ...m, from: name });
   });
   ws.on('close', () => {
     const family = online.get(id);
     if (family?.get(name) !== ws) return;
     family.delete(name);
-    family.forEach(p => send(p, { type: 'gone', from: name }));
+    leave(id, name);
   });
 });
+
+function leave(id, name) {
+  const call = calls.get(id);
+  call?.delete(name);
+  ringing.delete(id + name);
+  online.get(id)?.forEach((ws, n) => n !== name && send(ws, { type: 'left', from: name, empty: !call?.size }));
+}
 
 setInterval(() => wss.clients.forEach(ws => {
   if (!ws.alive) return ws.terminate();
