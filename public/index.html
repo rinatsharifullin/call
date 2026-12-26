@@ -156,7 +156,7 @@ $('end').onclick = () => hangup('Call ended');
 
 function open() {
   ws = new WebSocket(location.origin.replace('http', 'ws'));
-  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say('Ready. ' + note); show(); };
+  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say(note === 'Notifications on.' ? '' : note); show(); };
   ws.onmessage = onMessage;
   ws.onclose = e => {
     if (e.code === 4000) { reset('This name is now open on another device.'); $('people').hidden = true; return; }

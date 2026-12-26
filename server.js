@@ -39,9 +39,10 @@ wss.on('connection', ws => {
     if (!m) return;
 
     if (m.type === 'join') {
-      if (name || typeof m.code !== 'string' || m.code.length < 12 || !/^[\p{L}\p{N} ]{1,20}$/u.test(m.name)) return;
+      if (name || typeof m.code !== 'string' || m.code.length < 12 || typeof m.name !== 'string' || !/^[\p{L}\p{N} ]{1,20}$/u.test(m.name)) return;
       id = 'fc:' + crypto.createHash('sha256').update(m.code).digest('hex');
       const family = await load(id);
+      delete family.undefined; // left behind by the old page without names
       if (!(m.name in family) && Object.keys(family).length >= 8) return send(ws, { type: 'full' });
       name = m.name;
       family[name] = String(m.sub?.endpoint).startsWith('https://') ? m.sub : family[name] || null;
