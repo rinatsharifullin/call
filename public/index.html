@@ -15,110 +15,156 @@
 </style>
 <main>
   <h1>Family call</h1>
-  <p id="status">Type your family code, the same on both phones.</p>
+  <p id="status">Type your name and the family code.</p>
   <div id="setup">
+    <input id="name" placeholder="Your name" aria-label="Your name" maxlength="20">
     <input id="code" placeholder="Family code (12+ characters)" aria-label="Family code">
     <button id="join">Get ready</button>
   </div>
   <video id="them" autoplay playsinline></video>
   <video id="me" autoplay playsinline muted></video>
-  <button id="call" hidden>Call</button>
+  <div id="people"></div>
   <button id="answer" hidden>Answer</button>
   <button id="end" hidden>End call</button>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let ws, pc, stream, offer, ringer, audio, waiting = [];
-const send = m => ws.send(JSON.stringify(m));
+let ws, pc, stream, peer, ringer, giveUp, audio, familyCode, myName, sub, waiting = [];
+const send = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
 const say = t => $('status').textContent = t;
-const show = (...ids) => ['call','answer','end'].forEach(i => $(i).hidden = !ids.includes(i));
+const show = (...ids) => {
+  ['answer', 'end'].forEach(i => $(i).hidden = !ids.includes(i));
+  $('people').hidden = ids.length > 0;
+};
+const unlock = () => { audio ||= new AudioContext(); audio.resume(); };
+addEventListener('pointerdown', unlock);
 
 function ring() {
   const beep = () => {
+    navigator.vibrate?.(800);
+    if (audio?.state !== 'running') return;
     const o = audio.createOscillator();
     o.connect(audio.destination); o.start(); o.stop(audio.currentTime + .8);
-    navigator.vibrate?.(800);
   };
   beep(); ringer = setInterval(beep, 2000);
 }
+const quiet = () => { clearInterval(ringer); clearTimeout(giveUp); };
 
 function reset(text) {
-  clearInterval(ringer);
-  pc?.close(); pc = offer = null; waiting = [];
+  quiet();
+  pc?.close(); pc = peer = null; waiting = [];
   stream?.getTracks().forEach(t => t.stop());
   $('me').srcObject = $('them').srcObject = null;
-  say(text); show('call');
+  say(text); show();
 }
+function hangup(text) { if (peer) send({ type: 'hangup', to: peer }); reset(text); }
 
 async function connect() {
   stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
   $('me').srcObject = stream;
   pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
-  pc.onicecandidate = e => e.candidate && send({ type: 'ice', ice: e.candidate });
+  pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: peer, ice: e.candidate });
   pc.ontrack = e => $('them').srcObject = e.streams[0];
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') say('Connected');
-    if (pc.connectionState === 'failed') say('Could not connect. Try another network.');
+    if (pc?.connectionState === 'connected') say('Connected to ' + peer);
+    if (pc?.connectionState === 'failed') hangup('Could not connect. Try another network.');
   };
 }
-
 async function flush() {
   for (const c of waiting.splice(0)) await pc.addIceCandidate(c);
 }
 
-async function onMessage(e) {
-  const m = JSON.parse(e.data);
-  if (m.type === 'offer') { offer = m.sdp; say('Incoming call'); show('answer', 'end'); clearInterval(ringer); ring(); }
-  if (m.type === 'answer' && pc) { await pc.setRemoteDescription(m.sdp); await flush(); }
-  if (m.type === 'ice') { waiting.push(m.ice); if (pc?.remoteDescription) await flush(); }
-  if (m.type === 'hangup' && (pc || offer)) reset('Call ended');
-  if (m.type === 'full') { ws.onclose = () => setTimeout(open, 10000); ws.close(); show(); say('Two people are already connected. Trying again…'); }
+function members(names) {
+  $('people').replaceChildren(...names.filter(n => n !== myName).map(n => {
+    const b = document.createElement('button');
+    b.textContent = 'Call ' + n;
+    b.onclick = () => {
+      peer = n; say('Calling ' + n + '…'); show('end');
+      send({ type: 'ring', to: n });
+      giveUp = setTimeout(() => hangup('No answer from ' + n), 45000);
+    };
+    return b;
+  }));
 }
 
-let familyCode;
+async function onMessage(e) {
+  const m = JSON.parse(e.data);
+  if (m.type === 'members') return members(m.names);
+  if (m.type === 'full') return say('This family code already has 8 names.');
+  if (m.type === 'ring') {
+    if (peer) return m.from !== peer && send({ type: 'hangup', to: m.from });
+    peer = m.from; say(peer + ' is calling'); show('answer', 'end'); ring();
+    giveUp = setTimeout(() => reset('Missed call from ' + m.from), 45000);
+    return;
+  }
+  if (!peer || m.from !== peer) return;
+  if (m.type === 'hangup' || m.type === 'gone') {
+    if (m.type === 'gone' && !pc) return;
+    return reset('Call ended');
+  }
+  try {
+    if (m.type === 'accept') {
+      quiet(); await connect();
+      await pc.setLocalDescription(await pc.createOffer());
+      send({ type: 'offer', to: peer, sdp: pc.localDescription });
+    }
+    if (m.type === 'offer') {
+      await pc.setRemoteDescription(m.sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      send({ type: 'answer', to: peer, sdp: pc.localDescription });
+      await flush();
+    }
+    if (m.type === 'answer') { await pc.setRemoteDescription(m.sdp); await flush(); }
+    if (m.type === 'ice') { waiting.push(m.ice); if (pc?.remoteDescription) await flush(); }
+  } catch { hangup('The call failed. Check camera and microphone permissions.'); }
+}
+
+$('answer').onclick = async () => {
+  try {
+    quiet(); show('end'); say('Connecting…');
+    await connect();
+    send({ type: 'accept', to: peer });
+  } catch { hangup('Allow the camera and microphone, then try again.'); }
+};
+$('end').onclick = () => hangup('Call ended');
+
 function open() {
   ws = new WebSocket(location.origin.replace('http', 'ws'));
-  ws.onopen = () => { send({ type: 'join', code: familyCode }); say('Ready. Keep this page open.'); show('call'); };
+  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say('Ready'); show(); };
   ws.onmessage = onMessage;
-  ws.onclose = () => {
-    if (pc || offer) reset('Call ended');
-    say('Reconnecting…'); show();
+  ws.onclose = e => {
+    if (e.code === 4000) { reset('This name is now open on another device.'); $('people').hidden = true; return; }
+    if (peer) reset('Call ended');
+    say('Reconnecting…'); $('people').hidden = true;
     setTimeout(open, 3000);
   };
 }
 
-try { $('code').value = localStorage.getItem('familyCode') || ''; } catch {}
+async function subscribe() {
+  try {
+    const key = await (await fetch('/key')).text();
+    if (!key || await Notification.requestPermission() !== 'granted') return;
+    await navigator.serviceWorker.register('/sw.js');
+    const reg = await navigator.serviceWorker.ready;
+    sub = await reg.pushManager.getSubscription() ||
+      await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  } catch (err) { console.warn('No notifications', err); }
+}
 
-$('join').onclick = () => {
-  familyCode = $('code').value.trim();
-  if (familyCode.length < 12) return say('Use at least 12 characters.');
-  try { localStorage.setItem('familyCode', familyCode); } catch {}
-  audio = new AudioContext();
+async function start() {
+  myName = $('name').value.trim(); familyCode = $('code').value.trim();
+  if (!myName || familyCode.length < 12) return say('Enter your name and a code of 12 or more characters.');
+  try { localStorage.setItem('familyName', myName); localStorage.setItem('familyCode', familyCode); } catch {}
   $('setup').hidden = true; say('Connecting…');
+  await subscribe();
   open();
-};
-
-$('call').onclick = async () => {
-  try {
-    show('end'); say('Calling…');
-    await connect();
-    await pc.setLocalDescription(await pc.createOffer());
-    send({ type: 'offer', sdp: pc.localDescription });
-  } catch { reset('Allow the camera and microphone, then try again.'); }
-};
-
-$('answer').onclick = async () => {
-  try {
-    clearInterval(ringer); show('end');
-    await connect();
-    await pc.setRemoteDescription(offer);
-    await pc.setLocalDescription(await pc.createAnswer());
-    send({ type: 'answer', sdp: pc.localDescription });
-    await flush();
-  } catch { send({ type: 'hangup' }); reset('Allow the camera and microphone, then try again.'); }
-};
-
-$('end').onclick = () => { send({ type: 'hangup' }); reset('Call ended'); };
+}
+$('join').onclick = start;
+try {
+  $('name').value = localStorage.getItem('familyName') || '';
+  $('code').value = localStorage.getItem('familyCode') || '';
+} catch {}
+if ($('name').value && $('code').value) start();
 </script>
 </html>

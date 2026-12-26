@@ -1,1 +1,1 @@
-{"name":"family-call","version":"1.0.0","scripts":{"start":"node server.js"},"dependencies":{"ws":"^8.18.0"}}
+{"name":"family-call","version":"2.0.0","scripts":{"start":"node server.js"},"dependencies":{"ws":"^8.18.0","web-push":"^3.6.7"},"engines":{"node":">=18"}}
