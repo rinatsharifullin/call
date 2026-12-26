@@ -1,6 +1,6 @@
 {
- "name": "Family call",
- "short_name": "Family call",
+ "name": "Семейные звонки",
+ "short_name": "Семейные звонки",
  "id": "/",
  "start_url": "/",
  "display": "standalone",

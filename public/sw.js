@@ -1,7 +1,7 @@
 self.addEventListener('push', e => {
   const { from } = e.data.json();
-  e.waitUntil(self.registration.showNotification(from + ' is calling', {
-    body: 'Tap to answer', tag: 'call', renotify: true, requireInteraction: true, vibrate: [800, 400, 800, 400, 800]
+  e.waitUntil(self.registration.showNotification(from + ' звонит', {
+    body: 'Нажмите, чтобы ответить', tag: 'call', renotify: true, requireInteraction: true, vibrate: [800, 400, 800, 400, 800]
   }));
 });
 self.addEventListener('notificationclick', e => {

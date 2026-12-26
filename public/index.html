@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Family call</title>
+<title>Семейные звонки</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,18 +18,17 @@
   [hidden]{display:none}
 </style>
 <main>
-  <h1>Family call</h1>
-  <p id="status">Type your name and the family code.</p>
+  <p id="status">Введите своё имя и семейный код.</p>
   <div id="setup">
-    <input id="name" placeholder="Your name" aria-label="Your name" maxlength="20">
-    <input id="code" placeholder="Family code (12+ characters)" aria-label="Family code">
-    <button id="join">Get ready</button>
+    <input id="name" placeholder="Ваше имя" aria-label="Ваше имя" maxlength="20">
+    <input id="code" placeholder="Семейный код (не менее 12 знаков)" aria-label="Семейный код">
+    <button id="join">Начать</button>
   </div>
   <div id="them"></div>
   <video id="me" autoplay playsinline muted></video>
   <div id="people"></div>
-  <button id="answer" hidden>Join call</button>
-  <button id="end" hidden>Leave call</button>
+  <button id="answer" hidden>Ответить</button>
+  <button id="end" hidden>Завершить</button>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -68,7 +67,7 @@ function reset(text) {
   say(text); show();
 }
 function hangup(text) { send({ type: 'leave' }); reset(text); }
-const endIfAlone = () => inCall && !peers.size && !invited.size && hangup('Call ended');
+const endIfAlone = () => inCall && !peers.size && !invited.size && hangup('Звонок завершён');
 
 async function enter() {
   inCall = true; show('end');
@@ -89,8 +88,8 @@ function peerFor(name) {
   pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: name, ice: e.candidate });
   pc.ontrack = e => video.srcObject = e.streams[0];
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say('Connected'); }
-    if (pc.connectionState === 'failed') { drop(name); say('Could not connect to ' + name); endIfAlone(); }
+    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say('Соединено'); }
+    if (pc.connectionState === 'failed') { drop(name); say('Не удалось соединиться: ' + name); endIfAlone(); }
   };
   return pc;
 }
@@ -99,16 +98,16 @@ function members(names) {
   const others = names.filter(n => n !== myName);
   $('people').replaceChildren(...(others.length > 1 ? ['*', ...others] : others).map(n => {
     const b = document.createElement('button');
-    const who = n === '*' ? 'everyone' : n;
-    b.textContent = 'Call ' + who;
+    const who = n === '*' ? 'всем' : n;
+    b.textContent = n === '*' ? 'Позвонить всем' : 'Позвонить: ' + n;
     b.onclick = async () => {
       (n === '*' ? others : [n]).forEach(x => invited.add(x));
-      say('Calling ' + who + '…');
+      say('Вызываем: ' + who + '…');
       try {
         await enter();
         send({ type: 'ring', to: n });
         giveUp = setTimeout(() => { invited.clear(); endIfAlone(); }, 45000);
-      } catch { hangup('Allow the camera and microphone, then try again.'); }
+      } catch { hangup('Разрешите доступ к камере и микрофону и попробуйте снова.'); }
     };
     return b;
   }));
@@ -116,14 +115,14 @@ function members(names) {
 
 async function handle(m) {
   if (m.type === 'members') return members(m.names);
-  if (m.type === 'full') return say('This family code already has 8 names.');
+  if (m.type === 'full') return say('С этим кодом уже 8 имён.');
   if (m.type === 'ring') {
     if (inCall || caller) return;
-    caller = m.from; say(caller + ' is calling'); show('answer', 'end'); ring();
-    giveUp = setTimeout(() => reset('Missed call from ' + m.from), 45000);
+    caller = m.from; say(caller + ' звонит'); show('answer', 'end'); ring();
+    giveUp = setTimeout(() => reset('Пропущенный вызов: ' + m.from), 45000);
   }
   if (m.type === 'left') {
-    if (caller === m.from && m.empty) return reset('Missed call from ' + m.from);
+    if (caller === m.from && m.empty) return reset('Пропущенный вызов: ' + m.from);
     if (!inCall) return;
     drop(m.from); invited.delete(m.from); endIfAlone();
   }
@@ -145,23 +144,23 @@ async function handle(m) {
 }
 // One message at a time, so a connection detail never overtakes its offer.
 function onMessage(e) {
-  queue = queue.then(() => handle(JSON.parse(e.data))).catch(err => { console.error(err); say('Something went wrong. Leave and try again.'); });
+  queue = queue.then(() => handle(JSON.parse(e.data))).catch(err => { console.error(err); say('Что-то пошло не так. Завершите звонок и попробуйте снова.'); });
 }
 
 $('answer').onclick = async () => {
-  quiet(); caller = null; say('Connecting…');
-  try { await enter(); } catch { hangup('Allow the camera and microphone, then try again.'); }
+  quiet(); caller = null; say('Соединяем…');
+  try { await enter(); } catch { hangup('Разрешите доступ к камере и микрофону и попробуйте снова.'); }
 };
-$('end').onclick = () => hangup('Call ended');
+$('end').onclick = () => hangup('Звонок завершён');
 
 function open() {
   ws = new WebSocket(location.origin.replace('http', 'ws'));
-  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say(note === 'Notifications on.' ? '' : note); show(); };
+  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say(note === 'Уведомления включены.' ? '' : note); show(); };
   ws.onmessage = onMessage;
   ws.onclose = e => {
-    if (e.code === 4000) { reset('This name is now open on another device.'); $('people').hidden = true; return; }
-    if (inCall || caller) reset('Call ended');
-    say('Reconnecting…'); $('people').hidden = true;
+    if (e.code === 4000) { reset('Это имя сейчас открыто на другом устройстве.'); $('people').hidden = true; return; }
+    if (inCall || caller) reset('Звонок завершён');
+    say('Восстанавливаем соединение…'); $('people').hidden = true;
     setTimeout(open, 3000);
   };
 }
@@ -172,21 +171,21 @@ async function subscribe() {
     // Must be the first thing after the tap, or iPhones refuse it.
     const allowed = window.Notification ? await Notification.requestPermission() : 'unsupported';
     const key = await (await fetch('/key')).text();
-    if (!key) return note = 'Notifications off: keys missing on the server.';
-    if (allowed !== 'granted') return note = 'Notifications off: not allowed on this phone.';
+    if (!key) return note = 'Уведомления выключены: на сервере нет ключей.';
+    if (allowed !== 'granted') return note = 'Уведомления выключены: не разрешены на этом устройстве.';
     await navigator.serviceWorker.register('/sw.js');
     const reg = await navigator.serviceWorker.ready;
     sub = await reg.pushManager.getSubscription() ||
       await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    note = 'Notifications on.';
-  } catch (err) { note = 'Notifications off: ' + err.message; }
+    note = 'Уведомления включены.';
+  } catch (err) { note = 'Уведомления выключены: ' + err.message; }
 }
 
 async function start() {
   myName = $('name').value.trim(); familyCode = $('code').value.trim();
-  if (!myName || familyCode.length < 12) return say('Enter your name and a code of 12 or more characters.');
+  if (!myName || familyCode.length < 12) return say('Введите имя и код не короче 12 знаков.');
   try { localStorage.setItem('familyName', myName); localStorage.setItem('familyCode', familyCode); } catch {}
-  $('setup').hidden = true; say('Connecting…');
+  $('setup').hidden = true; say('Соединяем…');
   await subscribe();
   open();
 }
