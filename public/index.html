@@ -153,7 +153,7 @@ $('end').onclick = () => hangup('Call ended');
 
 function open() {
   ws = new WebSocket(location.origin.replace('http', 'ws'));
-  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say('Ready'); show(); };
+  ws.onopen = () => { send({ type: 'join', code: familyCode, name: myName, sub }); say('Ready. ' + note); show(); };
   ws.onmessage = onMessage;
   ws.onclose = e => {
     if (e.code === 4000) { reset('This name is now open on another device.'); $('people').hidden = true; return; }
@@ -163,15 +163,18 @@ function open() {
   };
 }
 
+let note = '';
 async function subscribe() {
   try {
     const key = await (await fetch('/key')).text();
-    if (!key || await Notification.requestPermission() !== 'granted') return;
+    if (!key) return note = 'Notifications off: keys missing on the server.';
+    if (await Notification.requestPermission() !== 'granted') return note = 'Notifications off: not allowed on this phone.';
     await navigator.serviceWorker.register('/sw.js');
     const reg = await navigator.serviceWorker.ready;
     sub = await reg.pushManager.getSubscription() ||
       await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  } catch (err) { console.warn('No notifications', err); }
+    note = 'Notifications on.';
+  } catch (err) { note = 'Notifications off: ' + err.message; }
 }
 
 async function start() {
@@ -187,6 +190,7 @@ try {
   $('name').value = localStorage.getItem('familyName') || '';
   $('code').value = localStorage.getItem('familyCode') || '';
 } catch {}
-if ($('name').value && $('code').value) start();
+// Ask for permission only after a tap; phones often ignore the request otherwise.
+if ($('name').value && $('code').value && window.Notification?.permission !== 'default') start();
 </script>
 </html>
