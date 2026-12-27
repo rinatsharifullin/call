@@ -10,8 +10,11 @@
   body{margin:0;font:20px/1.4 system-ui,sans-serif;background:#12324a;color:#fff;text-align:center}
   main{max-width:36rem;margin:auto;padding:1rem}
   video{width:100%;background:#0a1f30;border-radius:12px}
-  #me{width:35%}
-  #them{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.5rem}
+  #stage{position:relative;height:68vh;height:68dvh}
+  #them video.main{width:100%;height:100%;object-fit:contain}
+  #them video.pip,#me{position:absolute;width:24%;height:22%;object-fit:cover;background:#0a1f30;border:2px solid #fff;box-sizing:border-box}
+  #them video.pip{right:.5rem;cursor:pointer}
+  #me{left:.5rem;bottom:.5rem}
   input,button{font:inherit;width:100%;box-sizing:border-box;padding:1rem;margin:.4rem 0;border:0;border-radius:12px}
   button{font-weight:700;background:#ffd166;color:#12324a}
   #end{background:#c0392b;color:#fff}
@@ -24,8 +27,10 @@
     <input id="code" placeholder="Семейный код (не менее 12 знаков)" aria-label="Семейный код">
     <button id="join">Начать</button>
   </div>
-  <div id="them"></div>
-  <video id="me" autoplay playsinline muted></video>
+  <div id="stage" hidden>
+    <div id="them" style="height:100%"></div>
+    <video id="me" autoplay playsinline muted></video>
+  </div>
   <div id="people"></div>
   <button id="answer" hidden>Ответить</button>
   <button id="end" hidden>Завершить</button>
@@ -39,6 +44,7 @@ const say = t => $('status').textContent = t;
 const show = (...ids) => {
   ['answer', 'end'].forEach(i => $(i).hidden = !ids.includes(i));
   $('people').hidden = ids.length > 0;
+  $('stage').hidden = !inCall;
 };
 const unlock = () => { audio ||= new AudioContext(); audio.resume(); };
 addEventListener('pointerdown', unlock);
@@ -54,10 +60,20 @@ function ring() {
 }
 const quiet = () => { clearInterval(ringer); clearTimeout(giveUp); };
 
+let pinned;
+function layout() {
+  const main = peers.has(pinned) ? pinned : peers.keys().next().value;
+  let i = 0;
+  peers.forEach(({ video }, name) => {
+    video.className = name === main ? 'main' : 'pip';
+    video.style.top = name === main ? '' : `calc(${i++ * 24}% + .5rem)`;
+  });
+}
 function drop(name) {
   const p = peers.get(name);
   if (!p) return;
   p.pc.close(); p.video.remove(); peers.delete(name);
+  layout();
 }
 function reset(text) {
   quiet();
@@ -84,6 +100,8 @@ function peerFor(name) {
   video.autoplay = video.playsInline = true; video.title = name;
   $('them').append(video);
   peers.set(name, { pc, video });
+  video.onclick = () => { pinned = name; layout(); };
+  layout();
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
   pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: name, ice: e.candidate });
   pc.ontrack = e => video.srcObject = e.streams[0];
