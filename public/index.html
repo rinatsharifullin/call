@@ -90,6 +90,19 @@ function labels() {
   });
 }
 addEventListener('resize', labels);
+// iPhones can leave tap areas in the old place after turning. A tiny scroll and back makes them recalculate.
+let settle;
+function realign() {
+  clearTimeout(settle);
+  settle = setTimeout(() => {
+    const root = document.documentElement;
+    root.style.minHeight = 'calc(100% + 2px)';
+    scrollTo(0, 1);
+    setTimeout(() => { scrollTo(0, 0); root.style.minHeight = ''; labels(); }, 60);
+  }, 400);
+}
+addEventListener('resize', realign);
+addEventListener('orientationchange', realign);
 function startTimer() {
   if (clock) return;
   const began = Date.now(), two = n => String(n).padStart(2, '0');
