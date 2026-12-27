@@ -21,6 +21,9 @@
   #stage video.pip{width:23%;height:21%;border:2px solid #fff;box-sizing:border-box;z-index:2;cursor:grab}
   .incall #status{position:fixed;left:0;right:0;top:env(safe-area-inset-top);z-index:3;margin:.3rem;text-shadow:0 0 4px #000;pointer-events:none}
   .incall #end{position:fixed;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 5.5rem);width:auto;font-size:17px;min-height:48px;padding:.6rem 1.6rem;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:99px}
+  #timer,.tag{position:absolute;background:#0009;color:#fff;border-radius:6px;pointer-events:none;white-space:nowrap}
+  #timer{z-index:3;left:.5rem;top:calc(env(safe-area-inset-top, 0px) + .5rem);padding:.2rem .5rem;font-size:16px;font-variant-numeric:tabular-nums}
+  .tag{z-index:2;padding:0 .35rem;font-size:13px;overflow:hidden;text-overflow:ellipsis}
 </style>
 <main>
   <p id="status">Введите своё имя и семейный код.</p>
@@ -31,6 +34,7 @@
   </div>
   <div id="stage" hidden>
     <div id="them"></div>
+    <div id="timer" hidden></div>
     <video id="me" autoplay playsinline muted></video>
   </div>
   <div id="people"></div>
@@ -63,7 +67,28 @@ function ring() {
 }
 const quiet = () => { clearInterval(ringer); clearTimeout(giveUp); };
 
-let pinned = null, drag;
+let pinned = null, drag, clock;
+// Put each name on the top left corner of its small picture.
+function labels() {
+  [$('me'), ...[...peers.values()].map(p => p.video)].forEach(v => {
+    if (!v.tag) { v.tag = document.createElement('span'); v.tag.className = 'tag'; $('stage').append(v.tag); }
+    v.tag.textContent = v === $('me') ? myName : v.title;
+    v.tag.hidden = !v.classList.contains('pip');
+    v.tag.style.left = v.offsetLeft + 2 + 'px';
+    v.tag.style.top = v.offsetTop + 2 + 'px';
+    v.tag.style.maxWidth = v.offsetWidth - 4 + 'px';
+  });
+}
+addEventListener('resize', labels);
+function startTimer() {
+  if (clock) return;
+  const began = Date.now(), two = n => String(n).padStart(2, '0');
+  const tick = () => {
+    const t = Math.floor((Date.now() - began) / 1000), h = Math.floor(t / 3600);
+    $('timer').textContent = (h ? h + ':' : '') + two(Math.floor(t / 60) % 60) + ':' + two(t % 60);
+  };
+  tick(); $('timer').hidden = false; clock = setInterval(tick, 1000);
+}
 function place(v, x, y) { v.style.left = x; v.style.top = y; }
 function layout() {
   const main = pinned === '' || peers.has(pinned) ? pinned : peers.keys().next().value || '';
@@ -76,6 +101,7 @@ function layout() {
     else if (name === '') place(v, '3%', '68%');
     else place(v, '74%', `${3 + i++ * 23}%`);
   });
+  labels();
 }
 // Drag a small picture to move it; tap it to make it big.
 $('stage').onpointerdown = e => {
@@ -92,6 +118,7 @@ $('stage').onpointermove = e => {
   v.dataset.x = Math.max(0, Math.min(drag.left + dx, box.clientWidth - v.offsetWidth)) / box.clientWidth * 100 + '%';
   v.dataset.y = Math.max(0, Math.min(drag.top + dy, box.clientHeight - v.offsetHeight)) / box.clientHeight * 100 + '%';
   place(v, v.dataset.x, v.dataset.y);
+  labels();
 };
 $('stage').onpointerup = () => {
   if (drag && !drag.moved) { pinned = drag.v.dataset.name; layout(); }
@@ -112,13 +139,14 @@ function quality() {
 function drop(name) {
   const p = peers.get(name);
   if (!p) return;
-  p.pc.close(); p.video.remove(); peers.delete(name);
+  p.pc.close(); p.video.tag?.remove(); p.video.remove(); peers.delete(name);
   layout();
 }
 function reset(text) {
   quiet();
   [...peers.keys()].forEach(drop); invited.clear();
   pinned = null; delete $('me').dataset.x;
+  clearInterval(clock); clock = null; $('timer').hidden = true;
   stream?.getTracks().forEach(t => t.stop());
   stream = $('me').srcObject = caller = null; inCall = false;
   say(text); show();
@@ -147,7 +175,7 @@ function peerFor(name) {
   pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: name, ice: e.candidate });
   pc.ontrack = e => video.srcObject = e.streams[0];
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say(''); quality(); }
+    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say(''); quality(); startTimer(); }
     if (pc.connectionState === 'failed') { drop(name); say('Не удалось соединиться: ' + name); endIfAlone(); }
   };
   return pc;
