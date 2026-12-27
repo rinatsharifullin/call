@@ -188,7 +188,7 @@ async function enter() {
 
 function peerFor(name) {
   drop(name);
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.rtc.yandex.net:3478' }] });
   const video = document.createElement('video');
   video.autoplay = video.playsInline = true; video.title = name;
   $('them').append(video);
