@@ -61,7 +61,7 @@ const show = (...ids) => {
   $('stage').hidden = !inCall;
   document.activeElement?.blur();
   scrollTo(0, 0);
-  document.body.classList.toggle('incall', inCall);
+  document.body.classList.toggle('incall', !!inCall); // !! matters: undefined would flip the class
 };
 const unlock = () => { audio ||= new AudioContext(); audio.resume(); };
 addEventListener('pointerdown', unlock);
