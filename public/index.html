@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Семейные звонки</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -10,15 +10,17 @@
   body{margin:0;font:20px/1.4 system-ui,sans-serif;background:#12324a;color:#fff;text-align:center}
   main{max-width:36rem;margin:auto;padding:1rem}
   video{width:100%;background:#0a1f30;border-radius:12px}
-  #stage{position:relative;height:68vh;height:68dvh}
-  #them video.main{width:100%;height:100%;object-fit:contain}
-  #them video.pip,#me{position:absolute;width:24%;height:22%;object-fit:cover;background:#0a1f30;border:2px solid #fff;box-sizing:border-box}
-  #them video.pip{right:.5rem;cursor:pointer}
-  #me{left:.5rem;bottom:.5rem}
   input,button{font:inherit;width:100%;box-sizing:border-box;padding:1rem;margin:.4rem 0;border:0;border-radius:12px}
   button{font-weight:700;background:#ffd166;color:#12324a}
   #end{background:#c0392b;color:#fff}
   [hidden]{display:none}
+  .incall #stage{position:fixed;inset:0;z-index:1;background:#000;overflow:hidden}
+  #them{display:contents}
+  #stage video{position:absolute;object-fit:cover;touch-action:none}
+  #stage video.main{left:0;top:0;width:100%;height:100%;border-radius:0}
+  #stage video.pip{width:23%;height:21%;border:2px solid #fff;box-sizing:border-box;z-index:2;cursor:grab}
+  .incall #status{position:fixed;left:0;right:0;top:env(safe-area-inset-top);z-index:3;margin:.3rem;text-shadow:0 0 4px #000;pointer-events:none}
+  .incall #end{position:fixed;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + .8rem);width:auto;font-size:16px;padding:.6rem 1.4rem;border-radius:99px}
 </style>
 <main>
   <p id="status">Введите своё имя и семейный код.</p>
@@ -28,7 +30,7 @@
     <button id="join">Начать</button>
   </div>
   <div id="stage" hidden>
-    <div id="them" style="height:100%"></div>
+    <div id="them"></div>
     <video id="me" autoplay playsinline muted></video>
   </div>
   <div id="people"></div>
@@ -45,6 +47,7 @@ const show = (...ids) => {
   ['answer', 'end'].forEach(i => $(i).hidden = !ids.includes(i));
   $('people').hidden = ids.length > 0;
   $('stage').hidden = !inCall;
+  document.body.classList.toggle('incall', inCall);
 };
 const unlock = () => { audio ||= new AudioContext(); audio.resume(); };
 addEventListener('pointerdown', unlock);
@@ -60,14 +63,51 @@ function ring() {
 }
 const quiet = () => { clearInterval(ringer); clearTimeout(giveUp); };
 
-let pinned;
+let pinned = null, drag;
+function place(v, x, y) { v.style.left = x; v.style.top = y; }
 function layout() {
-  const main = peers.has(pinned) ? pinned : peers.keys().next().value;
+  const main = pinned === '' || peers.has(pinned) ? pinned : peers.keys().next().value || '';
   let i = 0;
-  peers.forEach(({ video }, name) => {
-    video.className = name === main ? 'main' : 'pip';
-    video.style.top = name === main ? '' : `calc(${i++ * 24}% + .5rem)`;
+  [['', $('me')], ...[...peers].map(([n, p]) => [n, p.video])].forEach(([name, v]) => {
+    v.dataset.name = name;
+    v.className = name === main ? 'main' : 'pip';
+    if (name === main) place(v, '', '');
+    else if (v.dataset.x) place(v, v.dataset.x, v.dataset.y);
+    else if (name === '') place(v, '3%', '68%');
+    else place(v, '74%', `${3 + i++ * 23}%`);
   });
+}
+// Drag a small picture to move it; tap it to make it big.
+$('stage').onpointerdown = e => {
+  const v = e.target;
+  if (!v.classList.contains('pip')) return;
+  drag = { v, x: e.clientX, y: e.clientY, left: v.offsetLeft, top: v.offsetTop, moved: false };
+  v.setPointerCapture(e.pointerId);
+};
+$('stage').onpointermove = e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y, { v } = drag, box = $('stage');
+  if (!drag.moved && Math.hypot(dx, dy) < 10) return;
+  drag.moved = true;
+  v.dataset.x = Math.max(0, Math.min(drag.left + dx, box.clientWidth - v.offsetWidth)) / box.clientWidth * 100 + '%';
+  v.dataset.y = Math.max(0, Math.min(drag.top + dy, box.clientHeight - v.offsetHeight)) / box.clientHeight * 100 + '%';
+  place(v, v.dataset.x, v.dataset.y);
+};
+$('stage').onpointerup = () => {
+  if (drag && !drag.moved) { pinned = drag.v.dataset.name; layout(); }
+  drag = null;
+};
+$('stage').onpointercancel = () => drag = null;
+
+// Share the upload speed between the people in the call.
+function quality() {
+  peers.forEach(({ pc }) => pc.getSenders().forEach(sender => {
+    if (sender.track?.kind !== 'video') return;
+    const p = sender.getParameters();
+    if (!p.encodings?.length) return;
+    p.encodings[0].maxBitrate = 4000000 / peers.size;
+    sender.setParameters(p).catch(console.warn);
+  }));
 }
 function drop(name) {
   const p = peers.get(name);
@@ -78,6 +118,7 @@ function drop(name) {
 function reset(text) {
   quiet();
   [...peers.keys()].forEach(drop); invited.clear();
+  pinned = null; delete $('me').dataset.x;
   stream?.getTracks().forEach(t => t.stop());
   stream = $('me').srcObject = caller = null; inCall = false;
   say(text); show();
@@ -87,9 +128,10 @@ const endIfAlone = () => inCall && !peers.size && !invited.size && hangup('Зв�
 
 async function enter() {
   inCall = true; show('end');
-  const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: 320, frameRate: 15 } });
+  const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
   if (!inCall) return s.getTracks().forEach(t => t.stop());
   stream = $('me').srcObject = s;
+  layout();
   send({ type: 'enter' });
 }
 
@@ -100,13 +142,12 @@ function peerFor(name) {
   video.autoplay = video.playsInline = true; video.title = name;
   $('them').append(video);
   peers.set(name, { pc, video });
-  video.onclick = () => { pinned = name; layout(); };
   layout();
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
   pc.onicecandidate = e => e.candidate && send({ type: 'ice', to: name, ice: e.candidate });
   pc.ontrack = e => video.srcObject = e.streams[0];
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say('Соединено'); }
+    if (pc.connectionState === 'connected') { quiet(); invited.delete(name); say(''); quality(); }
     if (pc.connectionState === 'failed') { drop(name); say('Не удалось соединиться: ' + name); endIfAlone(); }
   };
   return pc;
