@@ -20,7 +20,7 @@
   #stage video.main{left:0;top:0;width:100%;height:100%;border-radius:0;object-fit:contain}
   #stage video.pip{width:23%;height:21%;border:2px solid #fff;box-sizing:border-box;z-index:2;cursor:grab}
   .incall #status{position:fixed;left:0;right:0;top:env(safe-area-inset-top);z-index:3;margin:.3rem;text-shadow:0 0 4px #000;pointer-events:none}
-  .incall #end{position:fixed;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 5.5rem);width:auto;font-size:17px;min-height:48px;padding:.6rem 1.6rem;touch-action:manipulation;border-radius:99px}
+  .incall #end{position:fixed;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 5.5rem);width:auto;font-size:17px;min-height:48px;padding:.6rem 1.6rem;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:99px}
 </style>
 <main>
   <p id="status">Введите своё имя и семейный код.</p>
@@ -210,7 +210,31 @@ $('answer').onclick = async () => {
   quiet(); caller = null; say('Соединяем…');
   try { await enter(); } catch { hangup('Разрешите доступ к камере и микрофону и попробуйте снова.'); }
 };
-$('end').onclick = () => hangup('Звонок завершён');
+// The end button can be dragged out of the way; a plain tap still ends the call.
+let press, dragged = false;
+$('end').onpointerdown = e => {
+  const b = $('end'), r = b.getBoundingClientRect();
+  dragged = false;
+  press = { x: e.clientX, y: e.clientY, left: r.left + r.width / 2, top: r.top };
+  b.setPointerCapture(e.pointerId);
+};
+$('end').onpointermove = e => {
+  if (!press || !inCall) return;
+  const b = $('end'), dx = e.clientX - press.x, dy = e.clientY - press.y;
+  if (!dragged && Math.hypot(dx, dy) < 15) return;
+  dragged = true;
+  const half = b.offsetWidth / 2;
+  const x = Math.max(half, Math.min(press.left + dx, innerWidth - half));
+  const y = Math.max(0, Math.min(press.top + dy, innerHeight - b.offsetHeight));
+  b.style.left = x / innerWidth * 100 + '%';
+  b.style.top = y / innerHeight * 100 + '%';
+  b.style.bottom = 'auto';
+};
+$('end').onpointerup = $('end').onpointercancel = () => press = null;
+$('end').onclick = () => {
+  if (dragged) return dragged = false;
+  hangup('Звонок завершён');
+};
 
 function open() {
   ws = new WebSocket(location.origin.replace('http', 'ws'));
