@@ -169,7 +169,8 @@ let note = '';
 async function subscribe() {
   try {
     // Must be the first thing after the tap, or iPhones refuse it.
-    const allowed = window.Notification ? await Notification.requestPermission() : 'unsupported';
+    let allowed = window.Notification?.permission || 'unsupported';
+    if (allowed === 'default') allowed = await Notification.requestPermission();
     const key = await (await fetch('/key')).text();
     if (!key) return note = 'Уведомления выключены: на сервере нет ключей.';
     if (allowed !== 'granted') return note = 'Уведомления выключены: не разрешены на этом устройстве.';
